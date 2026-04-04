@@ -1,0 +1,72 @@
+{
+    "system_name": "vehicle_perception_system",
+    "domain_id": "42",
+    "nodes": [
+        {
+            "name": "sensor_driver",
+            "executable": "/opt/moss/bin/sensor_driver",
+            "arguments": ["--config", "/etc/moss/sensor.yaml"],
+            "depends_on": [],
+            "respawn": true,
+            "respawn_delay_ms": 2000,
+            "respawn_max_attempts": 3,
+            "required": true,
+            "node_id": 1
+        },
+        {
+            "name": "can_gateway",
+            "executable": "/opt/moss/bin/can_gateway",
+            "arguments": ["--bus", "can0"],
+            "depends_on": [],
+            "respawn": true,
+            "respawn_delay_ms": 1000,
+            "respawn_max_attempts": 5,
+            "required": true,
+            "node_id": 2
+        },
+        {
+            "name": "perception",
+            "executable": "/opt/moss/bin/perception",
+            "arguments": ["--model", "/opt/moss/models/v2.1"],
+            "depends_on": ["sensor_driver"],
+            "respawn": true,
+            "respawn_delay_ms": 3000,
+            "respawn_max_attempts": 3,
+            "required": true,
+            "node_id": 3
+        },
+        {
+            "name": "localization",
+            "executable": "/opt/moss/bin/localization",
+            "arguments": ["--map", "/opt/moss/maps/highway.bin"],
+            "depends_on": ["sensor_driver", "can_gateway"],
+            "respawn": true,
+            "respawn_delay_ms": 2000,
+            "respawn_max_attempts": 3,
+            "required": true,
+            "node_id": 4
+        },
+        {
+            "name": "planning",
+            "executable": "/opt/moss/bin/planning",
+            "arguments": ["--mode", "aggressive"],
+            "depends_on": ["perception", "localization"],
+            "respawn": true,
+            "respawn_delay_ms": 1000,
+            "respawn_max_attempts": 5,
+            "required": true,
+            "node_id": 5
+        },
+        {
+            "name": "control",
+            "executable": "/opt/moss/bin/control",
+            "arguments": ["--rate", "100"],
+            "depends_on": ["planning", "can_gateway"],
+            "respawn": true,
+            "respawn_delay_ms": 500,
+            "respawn_max_attempts": 10,
+            "required": true,
+            "node_id": 6
+        }
+    ]
+}
