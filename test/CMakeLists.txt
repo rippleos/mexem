@@ -29,10 +29,17 @@ target_link_libraries(test_cli
     pthread
 )
 
+add_executable(test_functional_groups test_functional_groups.cpp)
+target_link_libraries(test_functional_groups
+    mexem
+    pthread
+)
+
 add_test(NAME test_types COMMAND test_types)
 add_test(NAME test_node_registry COMMAND test_node_registry)
 add_test(NAME test_orchestrator COMMAND test_orchestrator)
 add_test(NAME test_status_monitor COMMAND test_status_monitor)
 add_test(NAME test_cli COMMAND test_cli)
+add_test(NAME test_functional_groups COMMAND test_functional_groups)
 
 enable_testing()

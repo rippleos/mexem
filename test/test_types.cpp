@@ -45,7 +45,35 @@ void test_node_descriptor_defaults() {
     assert(desc.respawn_max_attempts == 5);
     assert(desc.required == true);
     assert(desc.node_id == 0);
+    assert(desc.group.empty());
     std::cout << "test_node_descriptor_defaults passed" << std::endl;
+}
+
+void test_group_state_strings() {
+    assert(std::strcmp(group_state_to_string(GroupState::STOPPED), "STOPPED") == 0);
+    assert(std::strcmp(group_state_to_string(GroupState::STARTING), "STARTING") == 0);
+    assert(std::strcmp(group_state_to_string(GroupState::RUNNING), "RUNNING") == 0);
+    assert(std::strcmp(group_state_to_string(GroupState::PARTIAL), "PARTIAL") == 0);
+    assert(std::strcmp(group_state_to_string(GroupState::STOPPING), "STOPPING") == 0);
+    assert(std::strcmp(group_state_to_string(GroupState::FAILED), "FAILED") == 0);
+    std::cout << "test_group_state_strings passed" << std::endl;
+}
+
+void test_group_descriptor_defaults() {
+    GroupDescriptor gd;
+    assert(gd.name.empty());
+    assert(gd.depends_on.empty());
+    std::cout << "test_group_descriptor_defaults passed" << std::endl;
+}
+
+void test_group_runtime_info_defaults() {
+    GroupRuntimeInfo gi;
+    assert(gi.name.empty());
+    assert(gi.state == GroupState::STOPPED);
+    assert(gi.node_names.empty());
+    assert(gi.healthy_count == 0);
+    assert(gi.total_count == 0);
+    std::cout << "test_group_runtime_info_defaults passed" << std::endl;
 }
 
 int main() {
@@ -53,6 +81,9 @@ int main() {
     test_orchestrator_state_strings();
     test_process_state_strings();
     test_node_descriptor_defaults();
+    test_group_state_strings();
+    test_group_descriptor_defaults();
+    test_group_runtime_info_defaults();
     std::cout << "All types tests passed!" << std::endl;
     return 0;
 }

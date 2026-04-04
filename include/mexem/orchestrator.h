@@ -41,12 +41,24 @@ public:
     std::vector<std::string> get_startup_order() const;
     bool validate_dependencies() const;
 
+    // Group operations
+    bool start_group(const std::string& name);
+    bool stop_group(const std::string& name);
+    bool restart_group(const std::string& name);
+
+    GroupRuntimeInfo get_group_info(const std::string& name) const;
+    std::vector<GroupRuntimeInfo> get_all_group_info() const;
+    std::vector<std::string> get_group_startup_order() const;
+
     NodeRegistry& registry() { return registry_; }
     const NodeRegistry& registry() const { return registry_; }
 
 private:
     bool start_node_internal(const std::string& name);
     void stop_node_internal(const std::string& name);
+    bool start_group_internal(const std::string& name);
+    void stop_group_internal(const std::string& name);
+    GroupState compute_group_state(const std::string& name) const;
     std::vector<std::string> get_cascade_stop_order(const std::string& name) const;
     void collect_dependents(const std::string& name, std::vector<std::string>& result,
                             std::set<std::string>& visited) const;
@@ -58,6 +70,7 @@ private:
     std::map<std::string, std::shared_ptr<mlaunch::NodeLauncher>> launchers_;
     std::map<std::string, std::chrono::steady_clock::time_point> start_times_;
     std::vector<std::string> startup_order_;
+    std::vector<std::string> group_startup_order_;
     OrchestratorState state_ = OrchestratorState::IDLE;
     SystemConfig system_config_;
     mutable std::mutex mutex_;

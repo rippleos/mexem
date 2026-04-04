@@ -123,8 +123,38 @@ bool Orchestrator::load_system_config(const std::string& config_path) {
             }
             node_id_counter++;
 
+            cJSON* grp = cJSON_GetObjectItem(node, "group");
+            if (cJSON_IsString(grp)) {
+                desc.group = grp->valuestring;
+            }
+
             if (!desc.name.empty() && !desc.executable.empty()) {
                 config.nodes.push_back(std::move(desc));
+            }
+        }
+    }
+
+    // Parse groups array (optional)
+    cJSON* groups = cJSON_GetObjectItem(root, "groups");
+    if (cJSON_IsArray(groups)) {
+        cJSON* grp = nullptr;
+        cJSON_ArrayForEach(grp, groups) {
+            GroupDescriptor gd;
+            cJSON* gname = cJSON_GetObjectItem(grp, "name");
+            if (cJSON_IsString(gname)) {
+                gd.name = gname->valuestring;
+            }
+            cJSON* gdeps = cJSON_GetObjectItem(grp, "depends_on");
+            if (cJSON_IsArray(gdeps)) {
+                cJSON* gdep = nullptr;
+                cJSON_ArrayForEach(gdep, gdeps) {
+                    if (cJSON_IsString(gdep)) {
+                        gd.depends_on.push_back(gdep->valuestring);
+                    }
+                }
+            }
+            if (!gd.name.empty()) {
+                config.groups.push_back(std::move(gd));
             }
         }
     }
@@ -145,10 +175,74 @@ bool Orchestrator::load_system_config(const SystemConfig& config) {
     registry_.clear();
     launchers_.clear();
 
+    // Register groups
+    for (const auto& grp : config.groups) {
+        if (!registry_.register_group(grp)) {
+            logger_->error("Duplicate group name: {}", grp.name);
+            return false;
+        }
+    }
+
+    // Register nodes (node_to_group_ is populated from node.group field)
     for (const auto& node : config.nodes) {
         if (!registry_.register_node(node.name, node)) {
             logger_->error("Duplicate node name: {}", node.name);
             return false;
+        }
+    }
+
+    // If no groups defined, synthesize implicit group deps from cross-group node deps
+    if (config.groups.empty()) {
+        // Collect implicit groups from node.group fields
+        std::map<std::string, std::set<std::string>> implicit_deps;
+        for (const auto& node : config.nodes) {
+            std::string g = node.group.empty() ? "__default__" : node.group;
+            if (!registry_.has_group(g)) {
+                GroupDescriptor gd;
+                gd.name = g;
+                registry_.register_group(gd);
+            }
+            implicit_deps[g];  // ensure entry exists
+        }
+
+        // Synthesize cross-group dependencies
+        for (const auto& node : config.nodes) {
+            std::string node_group = node.group.empty() ? "__default__" : node.group;
+            for (const auto& dep : node.depends_on) {
+                auto dep_desc = registry_.get_descriptor(dep);
+                if (dep_desc) {
+                    std::string dep_group = dep_desc->group.empty() ? "__default__" : dep_desc->group;
+                    if (dep_group != node_group) {
+                        implicit_deps[node_group].insert(dep_group);
+                    }
+                }
+            }
+        }
+
+        // Register synthesized group deps
+        for (const auto& [gname, gdeps] : implicit_deps) {
+            auto gdesc = registry_.get_group_descriptor(gname);
+            if (gdesc && gdesc->depends_on.empty() && !gdeps.empty()) {
+                GroupDescriptor updated = *gdesc;
+                updated.depends_on.assign(gdeps.begin(), gdeps.end());
+                // Re-register with deps (clear+register since no update method)
+                registry_.clear();
+                // Re-register everything
+                for (const auto& grp2 : config.groups) {
+                    registry_.register_group(grp2);
+                }
+                for (const auto& nd : config.nodes) {
+                    registry_.register_node(nd.name, nd);
+                }
+                // Register the implicit groups with deps
+                for (const auto& [gn, gd] : implicit_deps) {
+                    GroupDescriptor ggd;
+                    ggd.name = gn;
+                    ggd.depends_on.assign(gd.begin(), gd.end());
+                    registry_.register_group(ggd);
+                }
+                break;
+            }
         }
     }
 
@@ -162,8 +256,20 @@ bool Orchestrator::load_system_config(const SystemConfig& config) {
         return false;
     }
 
+    if (registry_.group_count() > 0 && !registry_.validate_groups()) {
+        logger_->error("Group dependency validation failed");
+        return false;
+    }
+
+    if (registry_.has_group_cycle()) {
+        logger_->error("Cycle detected in group dependency graph");
+        return false;
+    }
+
     startup_order_ = registry_.topological_sort();
-    logger_->info("Loaded system '{}' with {} nodes", config.system_name, config.nodes.size());
+    group_startup_order_ = registry_.group_topological_sort();
+    logger_->info("Loaded system '{}' with {} nodes, {} groups",
+                  config.system_name, config.nodes.size(), registry_.group_count());
 
     if (!monitor_->init(config.nodes)) {
         logger_->warn("StatusMonitor init failed, health monitoring disabled");
@@ -186,11 +292,39 @@ bool Orchestrator::start_all() {
 
     monitor_->start();
 
-    for (const auto& name : startup_order_) {
-        if (!start_node_internal(name)) {
-            logger_->error("Failed to start node: {}", name);
-            state_ = OrchestratorState::FAILED;
-            return false;
+    // Build a set of started nodes
+    std::set<std::string> started;
+
+    // If we have groups, iterate by group order
+    if (!group_startup_order_.empty()) {
+        for (const auto& group_name : group_startup_order_) {
+            auto group_nodes = registry_.get_nodes_in_group(group_name);
+            // Sort group nodes by startup_order_ position
+            std::sort(group_nodes.begin(), group_nodes.end(),
+                [this](const std::string& a, const std::string& b) {
+                    auto ia = std::find(startup_order_.begin(), startup_order_.end(), a);
+                    auto ib = std::find(startup_order_.begin(), startup_order_.end(), b);
+                    return ia < ib;
+                });
+
+            for (const auto& name : group_nodes) {
+                if (!started.count(name)) {
+                    if (!start_node_internal(name)) {
+                        logger_->error("Failed to start node: {}", name);
+                        state_ = OrchestratorState::FAILED;
+                        return false;
+                    }
+                    started.insert(name);
+                }
+            }
+        }
+    } else {
+        for (const auto& name : startup_order_) {
+            if (!start_node_internal(name)) {
+                logger_->error("Failed to start node: {}", name);
+                state_ = OrchestratorState::FAILED;
+                return false;
+            }
         }
     }
 
@@ -476,6 +610,196 @@ mlaunch::NodeConfig Orchestrator::to_mlaunch_config(const NodeDescriptor& desc) 
     config.required = desc.required;
     config.domain_id = system_config_.domain_id;
     return config;
+}
+
+bool Orchestrator::start_group(const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return start_group_internal(name);
+}
+
+bool Orchestrator::stop_group(const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_group_internal(name);
+    return true;
+}
+
+bool Orchestrator::restart_group(const std::string& name) {
+    stop_group(name);
+    return start_group(name);
+}
+
+bool Orchestrator::start_group_internal(const std::string& name) {
+    if (!registry_.has_group(name)) {
+        logger_->error("Group '{}' not found", name);
+        return false;
+    }
+
+    // Check group dependencies are running
+    auto gdesc = registry_.get_group_descriptor(name);
+    if (gdesc) {
+        for (const auto& dep : gdesc->depends_on) {
+            auto dep_state = compute_group_state(dep);
+            if (dep_state != GroupState::RUNNING) {
+                logger_->error("Group dependency '{}' is not RUNNING (state: {})",
+                               dep, group_state_to_string(dep_state));
+                return false;
+            }
+        }
+    }
+
+    auto nodes = registry_.get_nodes_in_group(name);
+    // Sort by startup order
+    std::sort(nodes.begin(), nodes.end(),
+        [this](const std::string& a, const std::string& b) {
+            auto ia = std::find(startup_order_.begin(), startup_order_.end(), a);
+            auto ib = std::find(startup_order_.begin(), startup_order_.end(), b);
+            return ia < ib;
+        });
+
+    for (const auto& n : nodes) {
+        auto it = launchers_.find(n);
+        if (it != launchers_.end()) {
+            auto st = it->second->get_state();
+            if (st == mlaunch::LaunchState::RUNNING || st == mlaunch::LaunchState::STARTING) {
+                continue;
+            }
+        }
+        if (!start_node_internal(n)) {
+            logger_->error("Failed to start node '{}' in group '{}'", n, name);
+            return false;
+        }
+    }
+
+    if (state_ == OrchestratorState::IDLE || state_ == OrchestratorState::STOPPED) {
+        state_ = OrchestratorState::PARTIAL;
+    }
+
+    logger_->info("Started group '{}'", name);
+    return true;
+}
+
+void Orchestrator::stop_group_internal(const std::string& name) {
+    auto nodes = registry_.get_nodes_in_group(name);
+    // Reverse startup order for stopping
+    std::sort(nodes.begin(), nodes.end(),
+        [this](const std::string& a, const std::string& b) {
+            auto ia = std::find(startup_order_.begin(), startup_order_.end(), a);
+            auto ib = std::find(startup_order_.begin(), startup_order_.end(), b);
+            return ia > ib;
+        });
+
+    for (const auto& n : nodes) {
+        stop_node_internal(n);
+    }
+
+    logger_->info("Stopped group '{}'", name);
+}
+
+GroupState Orchestrator::compute_group_state(const std::string& name) const {
+    auto nodes = registry_.get_nodes_in_group(name);
+    if (nodes.empty()) {
+        return GroupState::STOPPED;
+    }
+
+    bool any_starting = false;
+    bool any_stopping = false;
+    bool any_healthy = false;
+    bool any_running = false;
+    bool all_failed_or_stopped = true;
+
+    for (const auto& n : nodes) {
+        auto it = launchers_.find(n);
+        if (it == launchers_.end()) {
+            all_failed_or_stopped = false;
+            continue;
+        }
+
+        auto st = it->second->get_state();
+        if (st == mlaunch::LaunchState::STARTING) {
+            any_starting = true;
+            all_failed_or_stopped = false;
+        } else if (st == mlaunch::LaunchState::STOPPING) {
+            any_stopping = true;
+            all_failed_or_stopped = false;
+        } else if (st == mlaunch::LaunchState::RUNNING) {
+            any_running = true;
+            all_failed_or_stopped = false;
+            auto health = monitor_->get_health(n);
+            if (health == NodeHealth::HEALTHY || health == NodeHealth::DEGRADED) {
+                any_healthy = true;
+            }
+        } else if (st == mlaunch::LaunchState::FAILED || st == mlaunch::LaunchState::STOPPED) {
+            // stays all_failed_or_stopped only if all are in these states
+        } else {
+            all_failed_or_stopped = false;
+        }
+    }
+
+    if (any_starting) return GroupState::STARTING;
+    if (any_stopping) return GroupState::STOPPING;
+    if (any_healthy) {
+        // Check if all running nodes are healthy
+        bool all_healthy = true;
+        for (const auto& n : nodes) {
+            auto it = launchers_.find(n);
+            if (it != launchers_.end() && it->second->get_state() == mlaunch::LaunchState::RUNNING) {
+                auto health = monitor_->get_health(n);
+                if (health != NodeHealth::HEALTHY && health != NodeHealth::DEGRADED) {
+                    all_healthy = false;
+                }
+            }
+        }
+        return all_healthy ? GroupState::RUNNING : GroupState::PARTIAL;
+    }
+    if (any_running) return GroupState::PARTIAL;
+    if (all_failed_or_stopped) return GroupState::STOPPED;
+    return GroupState::STOPPED;
+}
+
+GroupRuntimeInfo Orchestrator::get_group_info(const std::string& name) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    GroupRuntimeInfo info;
+    info.name = name;
+    info.state = compute_group_state(name);
+    info.node_names = registry_.get_nodes_in_group(name);
+    info.total_count = info.node_names.size();
+
+    for (const auto& n : info.node_names) {
+        auto health = monitor_->get_health(n);
+        if (health == NodeHealth::HEALTHY || health == NodeHealth::DEGRADED) {
+            info.healthy_count++;
+        }
+    }
+
+    return info;
+}
+
+std::vector<GroupRuntimeInfo> Orchestrator::get_all_group_info() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<GroupRuntimeInfo> result;
+    auto names = registry_.get_all_group_names();
+    for (const auto& name : names) {
+        GroupRuntimeInfo info;
+        info.name = name;
+        info.state = compute_group_state(name);
+        info.node_names = registry_.get_nodes_in_group(name);
+        info.total_count = info.node_names.size();
+
+        for (const auto& n : info.node_names) {
+            auto health = monitor_->get_health(n);
+            if (health == NodeHealth::HEALTHY || health == NodeHealth::DEGRADED) {
+                info.healthy_count++;
+            }
+        }
+
+        result.push_back(std::move(info));
+    }
+    return result;
+}
+
+std::vector<std::string> Orchestrator::get_group_startup_order() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return group_startup_order_;
 }
 
 }  // namespace mexem

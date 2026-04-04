@@ -39,6 +39,11 @@ private:
     int cmd_stop_node(const CliOptions& opts);
     int cmd_restart_node(const CliOptions& opts);
     int cmd_info(const CliOptions& opts);
+    int cmd_groups(const CliOptions& opts);
+    int cmd_group_info(const CliOptions& opts);
+    int cmd_start_group(const CliOptions& opts);
+    int cmd_stop_group(const CliOptions& opts);
+    int cmd_restart_group(const CliOptions& opts);
 
     void print_status_table(const std::vector<NodeRuntimeInfo>& infos) const;
     void print_status_json(const std::vector<NodeRuntimeInfo>& infos) const;

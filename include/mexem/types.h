@@ -18,6 +18,15 @@ enum class NodeHealth {
     FAULT
 };
 
+enum class GroupState {
+    STOPPED = 0,
+    STARTING,
+    RUNNING,
+    PARTIAL,
+    STOPPING,
+    FAILED
+};
+
 enum class OrchestratorState {
     IDLE = 0,
     STARTING,
@@ -26,6 +35,11 @@ enum class OrchestratorState {
     STOPPING,
     STOPPED,
     FAILED
+};
+
+struct GroupDescriptor {
+    std::string name;
+    std::vector<std::string> depends_on;
 };
 
 struct NodeDescriptor {
@@ -38,12 +52,14 @@ struct NodeDescriptor {
     uint32_t respawn_max_attempts = 5;
     bool required = true;
     uint32_t node_id = 0;
+    std::string group;
 };
 
 struct SystemConfig {
     std::string system_name;
     std::string domain_id;
     std::vector<NodeDescriptor> nodes;
+    std::vector<GroupDescriptor> groups;
 };
 
 struct NodeRuntimeInfo {
@@ -54,6 +70,14 @@ struct NodeRuntimeInfo {
     uint32_t restart_count = 0;
     uint64_t last_heartbeat_us = 0;
     int64_t uptime_ms = 0;
+};
+
+struct GroupRuntimeInfo {
+    std::string name;
+    GroupState state = GroupState::STOPPED;
+    std::vector<std::string> node_names;
+    size_t healthy_count = 0;
+    size_t total_count = 0;
 };
 
 inline const char* node_health_to_string(NodeHealth h) {
@@ -76,6 +100,18 @@ inline const char* orchestrator_state_to_string(OrchestratorState s) {
         case OrchestratorState::STOPPED:  return "STOPPED";
         case OrchestratorState::FAILED:   return "FAILED";
         default:                          return "UNKNOWN";
+    }
+}
+
+inline const char* group_state_to_string(GroupState s) {
+    switch (s) {
+        case GroupState::STOPPED:  return "STOPPED";
+        case GroupState::STARTING: return "STARTING";
+        case GroupState::RUNNING:  return "RUNNING";
+        case GroupState::PARTIAL:  return "PARTIAL";
+        case GroupState::STOPPING: return "STOPPING";
+        case GroupState::FAILED:   return "FAILED";
+        default:                   return "UNKNOWN";
     }
 }
 

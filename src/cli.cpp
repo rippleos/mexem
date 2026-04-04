@@ -75,6 +75,16 @@ int CLI::run(int argc, char* argv[]) {
         return cmd_restart_node(opts);
     } else if (opts.command == "info") {
         return cmd_info(opts);
+    } else if (opts.command == "groups") {
+        return cmd_groups(opts);
+    } else if (opts.command == "group-info") {
+        return cmd_group_info(opts);
+    } else if (opts.command == "start-group") {
+        return cmd_start_group(opts);
+    } else if (opts.command == "stop-group") {
+        return cmd_stop_group(opts);
+    } else if (opts.command == "restart-group") {
+        return cmd_restart_group(opts);
     } else {
         std::cerr << "Unknown command: " << opts.command << std::endl;
         print_usage();
@@ -124,6 +134,11 @@ void CLI::print_usage() const {
               << "  stop-node <name>        Stop a specific node\n"
               << "  restart-node <name>     Restart a specific node\n"
               << "  info <name>             Show detailed info for a node\n"
+              << "  groups                  List all functional groups\n"
+              << "  group-info <name>       Show detailed info for a group\n"
+              << "  start-group <name>      Start all nodes in a group\n"
+              << "  stop-group <name>       Stop all nodes in a group\n"
+              << "  restart-group <name>    Restart all nodes in a group\n"
               << "\nOptions:\n"
               << "  --no-cascade            Don't cascade start/stop to dependents\n"
               << "  --force                 Force operation even if dependencies not met\n"
@@ -398,6 +413,190 @@ int CLI::cmd_info(const CliOptions& opts) {
     }
 
     return 0;
+}
+
+int CLI::cmd_groups(const CliOptions& opts) {
+    if (!orchestrator_) {
+        std::cout << "No orchestrator running. Start a system first with 'mexem start <config>'.\n";
+        return 0;
+    }
+
+    auto infos = orchestrator_->get_all_group_info();
+    if (infos.empty()) {
+        std::cout << "No groups registered.\n";
+        return 0;
+    }
+
+    if (opts.json_output) {
+        cJSON* root = cJSON_CreateArray();
+        for (const auto& gi : infos) {
+            cJSON* obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(obj, "name", gi.name.c_str());
+            cJSON_AddStringToObject(obj, "state", group_state_to_string(gi.state));
+            cJSON_AddNumberToObject(obj, "healthy_count", static_cast<double>(gi.healthy_count));
+            cJSON_AddNumberToObject(obj, "total_count", static_cast<double>(gi.total_count));
+            cJSON* nodes = cJSON_CreateArray();
+            for (const auto& n : gi.node_names) {
+                cJSON_AddItemToArray(nodes, cJSON_CreateString(n.c_str()));
+            }
+            cJSON_AddItemToObject(obj, "nodes", nodes);
+            cJSON_AddItemToArray(root, obj);
+        }
+        char* json_str = cJSON_Print(root);
+        std::cout << json_str << std::endl;
+        cJSON_free(json_str);
+        cJSON_Delete(root);
+    } else {
+        std::cout << std::left
+                  << std::setw(20) << "Group"
+                  << std::setw(12) << "State"
+                  << std::setw(16) << "Healthy/Total"
+                  << "Nodes"
+                  << "\n";
+        std::cout << std::string(66, '-') << "\n";
+
+        for (const auto& gi : infos) {
+            std::string health_str = std::to_string(gi.healthy_count) + "/" + std::to_string(gi.total_count);
+            std::string nodes_str;
+            for (size_t i = 0; i < gi.node_names.size(); i++) {
+                if (i > 0) nodes_str += ", ";
+                nodes_str += gi.node_names[i];
+            }
+
+            std::cout << std::left
+                      << std::setw(20) << gi.name
+                      << std::setw(12) << group_state_to_string(gi.state)
+                      << std::setw(16) << health_str
+                      << nodes_str
+                      << "\n";
+        }
+    }
+
+    return 0;
+}
+
+int CLI::cmd_group_info(const CliOptions& opts) {
+    if (opts.node_name.empty()) {
+        std::cerr << "Error: group name required for 'group-info' command\n";
+        return 1;
+    }
+
+    if (!orchestrator_) {
+        std::cerr << "Error: no orchestrator instance. Use 'start' first.\n";
+        return 1;
+    }
+
+    auto gi = orchestrator_->get_group_info(opts.node_name);
+    if (gi.total_count == 0 && !orchestrator_->registry().has_group(opts.node_name)) {
+        std::cerr << "Error: group '" << opts.node_name << "' not found\n";
+        return 1;
+    }
+
+    auto gdesc = orchestrator_->registry().get_group_descriptor(opts.node_name);
+
+    if (opts.json_output) {
+        cJSON* root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "name", gi.name.c_str());
+        cJSON_AddStringToObject(root, "state", group_state_to_string(gi.state));
+        cJSON_AddNumberToObject(root, "healthy_count", static_cast<double>(gi.healthy_count));
+        cJSON_AddNumberToObject(root, "total_count", static_cast<double>(gi.total_count));
+        cJSON* nodes = cJSON_CreateArray();
+        for (const auto& n : gi.node_names) {
+            cJSON_AddItemToArray(nodes, cJSON_CreateString(n.c_str()));
+        }
+        cJSON_AddItemToObject(root, "nodes", nodes);
+        if (gdesc) {
+            cJSON* deps = cJSON_CreateArray();
+            for (const auto& d : gdesc->depends_on) {
+                cJSON_AddItemToArray(deps, cJSON_CreateString(d.c_str()));
+            }
+            cJSON_AddItemToObject(root, "depends_on", deps);
+        }
+        char* json_str = cJSON_Print(root);
+        std::cout << json_str << std::endl;
+        cJSON_free(json_str);
+        cJSON_Delete(root);
+    } else {
+        std::cout << "Group: " << gi.name << "\n";
+        std::cout << "  State:          " << group_state_to_string(gi.state) << "\n";
+        std::cout << "  Healthy:        " << gi.healthy_count << "/" << gi.total_count << "\n";
+        std::cout << "  Nodes:          ";
+        for (size_t i = 0; i < gi.node_names.size(); i++) {
+            if (i > 0) std::cout << ", ";
+            std::cout << gi.node_names[i];
+        }
+        std::cout << "\n";
+        if (gdesc && !gdesc->depends_on.empty()) {
+            std::cout << "  Dependencies:   ";
+            for (size_t i = 0; i < gdesc->depends_on.size(); i++) {
+                if (i > 0) std::cout << ", ";
+                std::cout << gdesc->depends_on[i];
+            }
+            std::cout << "\n";
+        }
+    }
+
+    return 0;
+}
+
+int CLI::cmd_start_group(const CliOptions& opts) {
+    if (opts.node_name.empty()) {
+        std::cerr << "Error: group name required for 'start-group' command\n";
+        return 1;
+    }
+
+    if (!orchestrator_) {
+        std::cerr << "Error: no orchestrator instance. Use 'start' first.\n";
+        return 1;
+    }
+
+    if (orchestrator_->start_group(opts.node_name)) {
+        std::cout << "Group '" << opts.node_name << "' started successfully\n";
+        return 0;
+    } else {
+        std::cerr << "Error: failed to start group '" << opts.node_name << "'\n";
+        return 1;
+    }
+}
+
+int CLI::cmd_stop_group(const CliOptions& opts) {
+    if (opts.node_name.empty()) {
+        std::cerr << "Error: group name required for 'stop-group' command\n";
+        return 1;
+    }
+
+    if (!orchestrator_) {
+        std::cerr << "Error: no orchestrator instance. Use 'start' first.\n";
+        return 1;
+    }
+
+    if (orchestrator_->stop_group(opts.node_name)) {
+        std::cout << "Group '" << opts.node_name << "' stopped successfully\n";
+        return 0;
+    } else {
+        std::cerr << "Error: failed to stop group '" << opts.node_name << "'\n";
+        return 1;
+    }
+}
+
+int CLI::cmd_restart_group(const CliOptions& opts) {
+    if (opts.node_name.empty()) {
+        std::cerr << "Error: group name required for 'restart-group' command\n";
+        return 1;
+    }
+
+    if (!orchestrator_) {
+        std::cerr << "Error: no orchestrator instance. Use 'start' first.\n";
+        return 1;
+    }
+
+    if (orchestrator_->restart_group(opts.node_name)) {
+        std::cout << "Group '" << opts.node_name << "' restarted successfully\n";
+        return 0;
+    } else {
+        std::cerr << "Error: failed to restart group '" << opts.node_name << "'\n";
+        return 1;
+    }
 }
 
 void CLI::print_status_table(const std::vector<NodeRuntimeInfo>& infos) const {

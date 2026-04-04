@@ -172,6 +172,41 @@ void test_info_command() {
     std::cout << "test_info_command passed" << std::endl;
 }
 
+void test_groups_command() {
+    CLI cli;
+    int ret = run_cli(cli, {"groups"});
+    (void)ret;
+    std::cout << "test_groups_command passed" << std::endl;
+}
+
+void test_group_info_command() {
+    CLI cli;
+    int ret = run_cli(cli, {"group-info", "sensing"});
+    (void)ret;
+    std::cout << "test_group_info_command passed" << std::endl;
+}
+
+void test_start_group_command() {
+    CLI cli;
+    int ret = run_cli(cli, {"start-group", "sensing"});
+    (void)ret;
+    std::cout << "test_start_group_command passed" << std::endl;
+}
+
+void test_stop_group_command() {
+    CLI cli;
+    int ret = run_cli(cli, {"stop-group", "sensing"});
+    (void)ret;
+    std::cout << "test_stop_group_command passed" << std::endl;
+}
+
+void test_restart_group_command() {
+    CLI cli;
+    int ret = run_cli(cli, {"restart-group", "sensing"});
+    (void)ret;
+    std::cout << "test_restart_group_command passed" << std::endl;
+}
+
 int main() {
     test_no_arguments();
     test_help_flag();
@@ -195,6 +230,11 @@ int main() {
     test_start_with_json_output();
     test_unknown_command();
     test_info_command();
+    test_groups_command();
+    test_group_info_command();
+    test_start_group_command();
+    test_stop_group_command();
+    test_restart_group_command();
 
     std::cout << "All CLI tests passed!" << std::endl;
     return 0;

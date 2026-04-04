@@ -1,6 +1,20 @@
 {
     "system_name": "vehicle_perception_system",
     "domain_id": "42",
+    "groups": [
+        {
+            "name": "sensing",
+            "depends_on": []
+        },
+        {
+            "name": "perception_stack",
+            "depends_on": ["sensing"]
+        },
+        {
+            "name": "planning_control",
+            "depends_on": ["perception_stack"]
+        }
+    ],
     "nodes": [
         {
             "name": "sensor_driver",
@@ -11,7 +25,8 @@
             "respawn_delay_ms": 2000,
             "respawn_max_attempts": 3,
             "required": true,
-            "node_id": 1
+            "node_id": 1,
+            "group": "sensing"
         },
         {
             "name": "can_gateway",
@@ -22,7 +37,8 @@
             "respawn_delay_ms": 1000,
             "respawn_max_attempts": 5,
             "required": true,
-            "node_id": 2
+            "node_id": 2,
+            "group": "sensing"
         },
         {
             "name": "perception",
@@ -33,7 +49,8 @@
             "respawn_delay_ms": 3000,
             "respawn_max_attempts": 3,
             "required": true,
-            "node_id": 3
+            "node_id": 3,
+            "group": "perception_stack"
         },
         {
             "name": "localization",
@@ -44,7 +61,8 @@
             "respawn_delay_ms": 2000,
             "respawn_max_attempts": 3,
             "required": true,
-            "node_id": 4
+            "node_id": 4,
+            "group": "perception_stack"
         },
         {
             "name": "planning",
@@ -55,7 +73,8 @@
             "respawn_delay_ms": 1000,
             "respawn_max_attempts": 5,
             "required": true,
-            "node_id": 5
+            "node_id": 5,
+            "group": "planning_control"
         },
         {
             "name": "control",
@@ -66,7 +85,8 @@
             "respawn_delay_ms": 500,
             "respawn_max_attempts": 10,
             "required": true,
-            "node_id": 6
+            "node_id": 6,
+            "group": "planning_control"
         }
     ]
 }
