@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads REQUIRED)
+find_dependency(mlog REQUIRED)
+find_dependency(mlaunch REQUIRED)
+find_dependency(msafety REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/mexemTargets.cmake")
