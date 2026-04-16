@@ -35,11 +35,19 @@ target_link_libraries(test_functional_groups
     pthread
 )
 
+add_executable(test_e2e_integration test_e2e_integration.cpp)
+target_link_libraries(test_e2e_integration
+    mexem
+    msafety::msafety
+    pthread
+)
+
 add_test(NAME test_types COMMAND test_types)
 add_test(NAME test_node_registry COMMAND test_node_registry)
 add_test(NAME test_orchestrator COMMAND test_orchestrator)
 add_test(NAME test_status_monitor COMMAND test_status_monitor)
 add_test(NAME test_cli COMMAND test_cli)
 add_test(NAME test_functional_groups COMMAND test_functional_groups)
+add_test(NAME test_e2e_integration COMMAND test_e2e_integration)
 
 enable_testing()
