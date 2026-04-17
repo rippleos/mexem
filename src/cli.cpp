@@ -184,15 +184,49 @@ int CLI::cmd_start(const CliOptions& opts) {
 }
 
 int CLI::cmd_stop(const CliOptions& opts) {
-    if (!orchestrator_) {
-        std::cerr << "Error: no orchestrator instance. Use 'start' first or run as part of a daemon.\n";
-        return 1;
+    if (orchestrator_) {
+        // 有 orchestrator 实例，使用正常停止流程
+        std::cout << "Stopping all nodes..." << std::endl;
+        orchestrator_->stop_all();
+        std::cout << "All nodes stopped." << std::endl;
+        return 0;
     }
 
-    std::cout << "Stopping all nodes..." << std::endl;
-    orchestrator_->stop_all();
-    std::cout << "All nodes stopped." << std::endl;
-    return 0;
+    // 没有 orchestrator，通过进程名停止已知的 MOSS 节点
+    std::cout << "No orchestrator instance. Attempting to stop known MOSS nodes..." << std::endl;
+
+    // 常见的 MOSS 节点进程名
+    std::vector<std::string> known_nodes = {
+        "perception_node",
+        "localization_node",
+        "planning_node",
+        "control_node",
+        "safety_monitor_node",
+        "visualization_node"
+    };
+
+    bool any_stopped = false;
+    for (const auto& node : known_nodes) {
+        // 使用 pkill 停止进程
+        std::string cmd = "pkill -f \"" + node + "\" 2>/dev/null || true";
+        int ret = system(cmd.c_str());
+        (void)ret;
+
+        // 检查是否仍在运行
+        std::string check_cmd = "pgrep -f \"" + node + "\" >/dev/null 2>&1";
+        if (system(check_cmd.c_str()) != 0) {
+            std::cout << "  Stopped: " << node << std::endl;
+            any_stopped = true;
+        }
+    }
+
+    if (any_stopped) {
+        std::cout << "All known nodes stopped." << std::endl;
+        return 0;
+    } else {
+        std::cout << "No running nodes found." << std::endl;
+        return 0;
+    }
 }
 
 int CLI::cmd_status(const CliOptions& opts) {
